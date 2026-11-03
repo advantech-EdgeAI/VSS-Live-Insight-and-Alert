@@ -80,6 +80,9 @@ groups | grep docker                    # mic-743 must be in the docker group
 sudo nvpmodel -q                        # last line must be 0 (MAXN)
 ```
 
+> [!IMPORTANT]
+> Please make sure the fan on the MIC-743 is running. If your device has issues on starting the fan, please [start it manually](https://github.com/advantech-EdgeAI/VSS-Live-Insight-and-Alert/issues/1).
+
 ### 4. Download the Images
 
 ```bash
