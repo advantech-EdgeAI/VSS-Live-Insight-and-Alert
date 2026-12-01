@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Load the offline bundle from a file archive instead of Harbor (no network).
 # The folder holds images.tar (docker save of every image in images.txt, local
-# names kept), SHA256SUMS, the nvidia-l4t-gstreamer .deb and these scripts.
+# names kept), SHA256SUMS, the nvidia-l4t-gstreamer .deb (version 39.2.1) and these scripts.
 #
 #   sudo dpkg -i nvidia-l4t-gstreamer_*.deb   # before install.sh
 #   ./load.sh                                  # verify + docker load + check names

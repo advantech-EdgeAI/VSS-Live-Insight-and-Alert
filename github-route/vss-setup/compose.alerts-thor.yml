@@ -1,0 +1,12 @@
+# MIC-743 (AGX Thor): containers that run as a non-root uid need the host video (44) and
+# render (993) groups for /dev/nvmap and the DRM render nodes; without them CUDA init fails
+# (RT-VLM: status 100/801; LLM NIM: "No CUDA GPUs are available").
+services:
+  rtvi-vlm:
+    group_add:
+      - "44"
+      - "993"
+  nemotron-3.5-lightning-30b-a3b-shared-gpu:
+    group_add:
+      - "44"
+      - "993"

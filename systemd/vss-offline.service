@@ -1,14 +1,15 @@
 [Unit]
-Description=Start the offline VSS stack (qwen38-llm, mdx, vss-live-insight)
+Description=Start the VSS 3.3 offline stack in order (VSS -> Live Insight), bundle 261118
 Requires=docker.service
-After=docker.service nv-l4t-usb-device-mode.service
+After=docker.service network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-User=mic-743
-ExecStart=/usr/local/bin/vss-start.sh
-TimeoutStartSec=900
+User=__VSS_USER__
+ExecStart=__VSS_HOME__/vss-setup/vss-ctl.sh start
+TimeoutStartSec=2400
 
 [Install]
 WantedBy=multi-user.target

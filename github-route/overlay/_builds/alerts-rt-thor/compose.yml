@@ -1,0 +1,5 @@
+include:
+  - path:
+      - ../../deploy/docker/compose.yml
+      - ./patches/rtvi-vlm.yml
+      - ./patches/llm_local_shared_nemotron-3.5-lightning-30b-a3b.yml

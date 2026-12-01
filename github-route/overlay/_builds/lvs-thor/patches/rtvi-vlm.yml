@@ -1,0 +1,5 @@
+# MIC-741 (AGX Thor): non-root RT-VLM needs host video (44) + render (993) groups for
+# /dev/nvmap and the DRM render node (same fix as ~/vss-setup/compose.search-thor.yml).
+services:
+  rtvi-vlm:
+    group_add: ["44", "993"]

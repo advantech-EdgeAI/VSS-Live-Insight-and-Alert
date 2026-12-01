@@ -1,17 +1,21 @@
 # VSS Live Insight and Alert
 
-VSS Live Insight and Alert is an Advantech web application built on **NVIDIA VSS 3.2.1**. It analyzes live RTSP streams and uploaded videos with a vision language model (VLM), shows a description for each video segment, and raises real-time alerts on the events you describe.
+[繁體中文](README.zh-TW.md)
 
-It is delivered as an **offline bundle** together with **VSS 3.2.1 — Jetson AGX Thor Edition** (**LVS (Long Video Summarization)** profile) and a local LLM. The installation downloads everything once; after that, the whole stack runs without an internet connection. The two applications work as a pair:
+VSS Live Insight and Alert is an Advantech web application built on **NVIDIA VSS 3.3**. It analyzes live RTSP streams and uploaded videos with a vision language model (VLM), shows a description for each video segment, and raises real-time alerts on the events you describe.
 
-| Feature | VSS Live Insight & Alert | VSS 3.2.1 (LVS) |
+It is delivered as an **offline bundle** (261118) together with **VSS 3.3 — Jetson AGX Thor** (**LVS (Long Video Summarization)** profile with Alert Bridge) and local models. The installation downloads everything once; after that, the whole stack runs without an internet connection and without an NGC API key. The two applications work as a pair:
+
+| Feature | VSS Live Insight & Alert | VSS 3.3 (LVS) |
 | --- | --- | --- |
 | **Main Focus** | Real-time monitoring | Deep analysis |
 | **User Interface** | Developed by Advantech | NVIDIA VSS native |
 | **Video Input** | Live streams & uploaded videos | Live streams & uploaded videos |
-| **Output** | Instant alerts & clip notes | Full reports & timed event summaries |
+| **Output** | Instant alerts & clip notes | Chat, full reports (PDF) & long-video summaries |
 
 ![](./images/segments.png)
+
+> Looking for the previous version (VSS 3.2.1, bundle 261001)? See the [`v3.2.1-261001` release](https://github.com/advantech-EdgeAI/VSS-Live-Insight-and-Alert/releases/tag/v3.2.1-261001).
 
 ## Key Features
 
@@ -19,21 +23,25 @@ It is delivered as an **offline bundle** together with **VSS 3.2.1 — Jetson AG
 * **Video File Analysis**: Upload a video file and analyze it segment by segment.
 * **Segment Descriptions**: Shows each video segment together with its VLM description.
 * **Real-Time Alerts**: Shows a pop-up window when the VLM detects an event you describe.
-* **Flexible Settings**: Configure the chunk duration, frame count, prompt, alerts, and translation from the UI.
 * **Caption Translation**: Translates English descriptions into Traditional Chinese, Japanese, and Korean.
+* **VSS Agent and Reports**: Ask questions about a video, get long-video summaries, and generate reports with snapshots in the VSS UI.
 * **Offline Operation**: All container images and models are installed locally, and the whole stack starts automatically at boot without an internet connection.
 
 ![](./images/alert.png)
 
-## System Architecture
+## What Is Included
 
-The offline bundle installs three Docker Compose projects, started in this order at boot by `vss-offline.service`:
+| Part | Details |
+| --- | --- |
+| VSS 3.3 | LVS profile (VSS Agent + UI, long-video summarization, VST) + Alert Bridge |
+| Live Insight | Web application + translation service (Python compiled with Cython, no source in the images) |
+| LLM | NVIDIA Nemotron 3.5 Lightning 30B-A3B (NIM), about 20 GB |
+| VLM | NVIDIA Cosmos3 Nano Reasoner NVFP4 on RT-VLM, about 6.5 GB |
+| Translation | OPUS-MT English → Chinese / Japanese / Korean (CTranslate2 int8) |
 
-1. **`qwen38-llm`** — the local LLM (*Qwen3.8-27B-NVFP4*, served by vLLM) used by VSS.
-2. **`mdx`** — VSS 3.2.1 with the LVS profile.
-3. **`vss-live-insight`** — this application:
-   * **`vss-live-insight`** — the web application and its backend. It sends video segments to the VLM, shows the results, and raises alerts.
-   * **`vss-translation-service`** — translates the English descriptions. Its translation models are kept in a Docker volume.
+The images are on Docker Hub: [`ispsae/vss-3.3-offline-bundle`](https://hub.docker.com/r/ispsae/vss-3.3-offline-bundle). A few with very large layers (RT-VLM, the LLM NIM, VIOS, Logstash) are on the GitHub Container Registry instead: [`advantech-edgeai/vss-3.3-offline-bundle`](https://github.com/orgs/advantech-EdgeAI/packages/container/package/vss-3.3-offline-bundle), with the same tags. The scripts try Docker Hub first, then GHCR. `images.txt` lists each image and its tag.
+
+Not included: the VSS search profile and the CV-based alerts of the alerts profile. To run those from the official VSS 3.3 repository instead (needs an NGC API key), see [`github-route/`](github-route/README.md).
 
 ## Installation Guide
 
@@ -41,17 +49,17 @@ The offline bundle installs three Docker Compose projects, started in this order
 
 **Hardware and OS**
 
-* MIC-743 (Jetson AGX Thor) with JetPack 7.1, **Jetson Linux R38.4.0**.
-* At least **250 GB** of free disk space.
+* Jetson AGX Thor (tested on Advantech MIC-741) with JetPack 7.2, **Jetson Linux R39.2.1**.
+* At least **170 GB** of free disk space (images about 110 GB, models about 27 GB, plus one model image while it is copied).
+* Good cooling: the device runs hot under full load. Make sure the fan runs at full speed and the air outlet is not blocked.
 
 **Network (installation only)**
 
-* Access to GitHub, the apt repositories, and `get.docker.com`.
-* Access to Docker Hub, where the bundle images are hosted: [`ispsae/vss-3.2.1-offline-bundle`](https://hub.docker.com/r/ispsae/vss-3.2.1-offline-bundle).
+* Access to GitHub, the Ubuntu and Docker apt repositories, Docker Hub, and `ghcr.io`.
 
 ### 1. Check the Host
 
-Confirm that the system is Jetson Linux R38.4.0:
+Confirm that the system is Jetson Linux R39.2.1:
 
 ```bash
 head -1 /etc/nv_tegra_release
@@ -60,67 +68,59 @@ head -1 /etc/nv_tegra_release
 ### 2. Get the Installation Scripts
 
 ```bash
-git clone https://github.com/advantech-EdgeAI/VSS-Live-Insight-and-Alert.git ~/offline-bundle-261001
-cd ~/offline-bundle-261001
+git clone https://github.com/advantech-EdgeAI/VSS-Live-Insight-and-Alert.git ~/vss3.3-offline-bundle
+cd ~/vss3.3-offline-bundle
 ```
 
-### 3. Prepare the Host
+### 3. Install (One Command)
 
-Run `setup-host.sh` with `sudo`. Keep `lib-common.sh` in the same directory; `setup-host.sh` needs it.
+Run it as the normal user that will run VSS, **not** with `sudo`. It asks for the `sudo` password once.
 
 ```bash
-sudo ./setup-host.sh
+./setup.sh
 ```
 
-It is safe to run again; steps that are already done are skipped. At the end, answer `y` to reboot. After the reboot, confirm that the fan is running, then check the host:
+`setup.sh` runs these steps and logs everything to `setup.log`:
 
-```bash
-docker info | grep "Default Runtime"   # must be nvidia
-groups | grep docker                    # mic-743 must be in the docker group
-sudo nvpmodel -q                        # last line must be 0 (MAXN)
-```
+| Step | What it does |
+| --- | --- |
+| 1 | Checks: aarch64, Jetson Linux R39.2.1, free disk space |
+| 2 | Host prerequisites (`scripts/host-prereqs.sh`): Docker (pinned version), NVIDIA container runtime, `nvidia-l4t-gstreamer`. Skipped if already done. |
+| 3 | Registry certificate (only when pulling from a private registry) |
+| 4 | Pulls the service images from Docker Hub or GHCR (`pull.sh`) |
+| 5 | `install.sh`: restores the configuration, fills in the paths and IP, creates the containers, pulls each model image and copies it into its volume, and sets up the boot service `vss-offline.service` |
+| 6 | Starts everything in order (`vss-ctl.sh start`) and prints `== READY` with the URLs |
 
-> [!IMPORTANT]
-> Please make sure the fan on the MIC-743 is running. If your device has issues on starting the fan, please [start it manually](https://github.com/advantech-EdgeAI/VSS-Live-Insight-and-Alert/issues/1).
-
-### 4. Download the Images
-
-```bash
-cd ~/offline-bundle-261001
-./pull.sh
-```
-
-This downloads all container images and models from `docker.io/ispsae/vss-3.2.1-offline-bundle` and takes about 1.5 to 2 hours. The last line must be `failed=0`. If the download stops or fails, run `./pull.sh` again; images that are already downloaded are skipped.
-
-### 5. Install
-
-```bash
-./install.sh
-```
-
-This restores the configuration, places the models, creates the containers, sets up `vss-offline.service`, and starts all services. It takes about 20 minutes and asks for the `sudo` password once. The installation is complete when you see `Installed.`
+It takes about 1 to 2 hours, most of it downloading. If it stops or fails, run `./setup.sh` again; finished steps are skipped. To use a specific IP for the UI URLs, run `HOST_IP=192.168.1.20 ./setup.sh` (default: detected).
 
 After this step, no internet connection is needed.
+
+<details>
+<summary>Step by step instead of <code>setup.sh</code></summary>
+
+```bash
+sudo bash scripts/host-prereqs.sh      # then log out and in again (docker group)
+./pull.sh 2>&1 | tee pull.log          # the last line must be failed=0
+./install.sh
+~/vss-setup/vss-ctl.sh start
+```
+
+</details>
 
 ## Usage / Quick Start
 
 ### 1. Start the Application
 
-All services start automatically at boot, in the order LLM → VSS → Live Insight. No manual step is needed.
-
-About 5 minutes after the installation or a reboot, check the service status. There must be **21** containers with the status `Up`:
+All services start automatically at boot through `vss-offline.service`. No manual step is needed. The LLM is ready about 5 minutes and the VLM about 3 minutes after the start. Check the status:
 
 ```bash
-docker ps --format '{{.Names}}\t{{.Status}}' | sort
+~/vss-setup/vss-ctl.sh status
 ```
 
 ### 2. Open the Web UI
 
-On the Jetson device:
-
-* **Live Insight (this application)**: `http://127.0.0.1:8088/`
-* **Agent UI (VSS reports)**: `http://127.0.0.1:3000/`
-* **VST**: `http://127.0.0.1:30888/vst/`
+* **Live Insight (this application)**: `http://<IP>:8088/`
+* **VSS UI (agent chat, reports)**: `http://<IP>:7777/`
 
 ### 3. Analyze a Video or Stream
 
@@ -134,43 +134,25 @@ Before you start, set the chunk duration, frame count, prompt, alert rules, and 
 These commands do not need an internet connection:
 
 ```bash
-# Start all services (for example, after a manual stop)
-sudo systemctl start vss-offline.service
-
-# Stop all services
-docker compose -p vss-live-insight stop; docker compose -p mdx stop; docker compose -p qwen38-llm stop
-
-# Show service status
-docker ps --format '{{.Names}}\t{{.Status}}' | sort
+~/vss-setup/vss-ctl.sh status   # Kafka, every service, temperature, memory
+~/vss-setup/vss-ctl.sh start    # start in the right order (also repairs a stopped Kafka)
+~/vss-setup/vss-ctl.sh stop     # stop everything (models, videos and data are kept)
 ```
+
+* `vss-guard.sh` runs with `vss-ctl.sh start`. It stops the LLM when free memory drops below 8 GB or the temperature reaches 100 °C, and then the VLM if the temperature stays at 100 °C. See `~/vss-setup/vss-guard.log`.
+* Do **not** use the official `dev-profile.sh up` (it runs `down -v` and deletes the model data) or Live Insight's `manage.sh up/restart` (it rebuilds from source).
 
 ## Troubleshooting
 
-### A Service Did Not Start
+| Symptom | Cause and fix |
+| --- | --- |
+| Live Insight shows no descriptions, or a VSS report is empty | RT-VLM started before Kafka, or Kafka stopped: run `~/vss-setup/vss-ctl.sh start` |
+| A live stream produces no segments, and the log shows `gst_buffer_add_meta: assertion` | `nvidia-l4t-gstreamer` (same version as Jetson Linux) is missing on the host. Install it, then restart `nvidia-cdi-refresh.service` and RT-VLM. |
+| Docker is stopped every 30 seconds | The JetPack image's `nv-install-docker.service` is still enabled: `sudo systemctl disable --now nv-install-docker` |
+| RT-VLM fails with `PermissionError ... .lock` | The Cosmos model cache must be owned by uid 1001 (`install.sh` keeps the original owner). |
+| The VSS UI shows "Sorry, I wasn't able to complete your request" | The LLM took longer than the agent's fixed 60-second timeout. Send the request again. |
+| The device overheats or shuts down | Run one task at a time and check the cooling. `vss-guard.log` has the records from before the shutdown. |
 
-Check which containers are running, then follow the logs of the one that is not `Up`:
+## Building a New Bundle
 
-```bash
-docker ps -a --format '{{.Names}}\t{{.Status}}' | sort
-docker logs -f <container_name>
-```
-
-If services are missing after a reboot, check the boot service, then start it again:
-
-```bash
-systemctl status vss-offline.service --no-pager
-sudo systemctl start vss-offline.service
-```
-
-### The VSS Report Is Empty
-
-The VLM container started before Kafka. Make sure `kafka` is running, then restart the VLM container:
-
-```bash
-docker logs vss-rtvi-vlm 2>&1 | grep -E "NoBrokersAvailable|producer not available"
-docker restart vss-rtvi-vlm
-```
-
-### `Missing decoder: H.264`
-
-`nvidia-l4t-gstreamer` is not installed on the host. Install it with `sudo apt install -y nvidia-l4t-gstreamer` (`setup-host.sh` in Installation Guide, Step 3 installs it), delete the GStreamer cache inside the affected container (`~/.cache/gstreamer-1.0/registry.*.bin`), then restart that container.
+See the last section of [README.zh-TW.md](README.zh-TW.md) and `build/`. New versions are published as new Docker Hub / GHCR tags and a new GitHub release.

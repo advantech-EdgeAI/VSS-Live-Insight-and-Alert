@@ -1,0 +1,3 @@
+services:
+  nemotron-3.5-lightning-30b-a3b-shared-gpu:
+    group_add: ["44", "993"]

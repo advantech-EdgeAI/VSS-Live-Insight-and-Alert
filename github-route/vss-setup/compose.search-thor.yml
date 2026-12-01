@@ -1,0 +1,12 @@
+# MIC-743 (AGX Thor): non-root containers need host video (44) + render (993) groups for
+# /dev/nvmap and DRM render nodes (same fix as compose.alerts-thor.yml).
+services:
+  rtvi-vlm:
+    group_add: ["44", "993"]
+  nemotron-3.5-lightning-30b-a3b-shared-gpu:
+    group_add: ["44", "993"]
+  rtvi-embed:
+    group_add: ["44", "993"]
+    # After a reboot, the --gpus path (runc + NVIDIA hook) is refused on Thor:
+    # "invoking the NVIDIA Container Runtime Hook directly ... is not supported".
+    runtime: nvidia

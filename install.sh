@@ -1,171 +1,152 @@
 #!/usr/bin/env bash
-# Install the offline VSS bundle on a clean Jetson AGX Thor (run after pull.sh).
-# Nothing here needs the internet: images come from pull.sh, configs and models
-# from the bundle images. Run as the mic-743 user; sudo is asked once (sysctl).
+# Install the VSS 3.3 offline bundle 261118 on a Jetson AGX Thor (run after pull.sh or load.sh;
+# setup.sh runs everything in order). Services AND models come from the bundle images: nothing
+# here needs the internet or an NGC key.
+# Run as the user that will run VSS (any name); sudo is asked once (boot service).
 #
-#   ./install.sh            install and start everything
-#   ./install.sh --no-start install, create containers and models, but do not start
+#   ./install.sh                       install (containers created, not started)
+#   HOST_IP=192.168.1.20 ./install.sh  use this IP for the UI/VST URLs instead of the detected one
+#   KEEP_MODEL_IMAGES=1 ./install.sh   keep the model images after copying (default: removed, ~27 GB)
+# A model image that is not here yet (SKIP_MODELS=1 ./pull.sh) is pulled from Docker Hub (or $REGISTRY) right before
+# it is copied, one at a time, so the peak disk use is one model image instead of all of them.
 set -euo pipefail
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 LIST="$DIR/images.txt"
-START=true; [ "${1:-}" = "--no-start" ] && START=false
-
-CONFIG_IMAGE=vss-offline-config:offline-261001
-VLLM_IMAGE_TAG=vllm/vllm-openai:nightly-0961bbae2894d574be790d219651824eb199318e
-MODEL_RTVI=models/rtvi-qwen3.5-9b:rtvi3.2.1-offline-261001
-MODEL_RTVI_HF=models/rtvi-hf-cache:rtvi3.2.1-offline-261001
-MODEL_TRANSLATION=models/translation-zh-ja-ko:opus-int8-offline-261001
-MODEL_LLM=models/qwen3.8-27b-nvfp4:hf-482ca0f-offline-261001
-
+VER=261118
+CONFIG_IMAGE=vss-offline-config:offline-$VER
 VSS=$HOME/video-search-and-summarization
-DOCKER_DIR=$VSS/deploy/docker
-GEN_ENV=developer-profiles/dev-profile-lvs/generated.env
-OFFLINE_YML=$HOME/vss-3.2.1/vss-3.2.1-thor-setup/compose.offline.yml
-LLM_DIR=$HOME/vss-3.2.1/llm-services/qwen3.8
+B=$VSS/_builds/lvs-insight-offline
 INSIGHT=$HOME/vss-live-insight-and-alert
-HF_CACHE=$HOME/.cache/huggingface-qwen38
+MARKER=$HOME/.vss-offline-bundle-$VER
+# Default: Docker Hub, one repo, tag = Harbor name with "/" and ":" -> "-".
+# REGISTRY=172.17.4.45:5000/vss3.3-offline: company Harbor, <registry>/<harbor name>.
+# Images Docker Hub could not take (big layers) are on the GHCR mirror with the same tag,
+# so each image is tried on Docker Hub first, then on GHCR.
+REPO="${REPO:-docker.io/ispsae/vss-3.3-offline-bundle}"
+MIRROR="${MIRROR:-ghcr.io/advantech-edgeai/vss-3.3-offline-bundle}"
+REGISTRY="${REGISTRY:-}"
+refs() { if [ -n "$REGISTRY" ]; then echo "$REGISTRY/$1"
+         else t=$(echo "$1" | tr '/:' '--'); echo "$REPO:$t"; echo "$MIRROR:$t"; fi; }
+# pull_as <harbor name> <local name>: pull from the first place that has it, keep only the local name
+pull_as() {
+  local r
+  for r in $(refs "$1"); do
+    if docker pull -q "$r" < /dev/null >/dev/null 2>&1; then
+      docker tag "$r" "$2" || return 1
+      [ "$r" = "$2" ] || docker rmi "$r" < /dev/null >/dev/null
+      return 0
+    fi
+  done
+  return 1
+}
+FROM="${REGISTRY:-$REPO + $MIRROR}"
+HOST_IP="${HOST_IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}"
 
 step() { echo; echo "=== $(date +%T) $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 trap 'echo "ERROR: install.sh stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
-MARKER=$HOME/.vss-offline-bundle-261001   # written once the configs are restored
+filled() {  # volume exists and is not empty
+  docker volume inspect "$1" >/dev/null 2>&1 &&
+    docker run --rm --runtime runc -v "$1:/d:ro" alpine:3.24.1 sh -c '[ -n "$(ls -A /d)" ]' < /dev/null 2>/dev/null
+}
+entries() { grep -vE '^\s*(#|$)' "$LIST"; }
 
-# The VSS offline settings that are not in generated.env (see compose.offline.yml).
-export VST_STREAM_PROCESSOR_IMAGE_TAG=3.2.1-offline NVSTREAMER_IMAGE_TAG=3.2.1-offline
-export VST_INSTALL_ADDITIONAL_PACKAGES=false NVSTREAMER_INSTALL_ADDITIONAL_PACKAGES=false
-export INSTALL_PROPRIETARY_CODECS=false
-
-vss_compose() {
-  (cd "$DOCKER_DIR" && docker compose -p mdx --env-file "$GEN_ENV" \
-    -f compose.yml -f "$OFFLINE_YML" "$@")
-}
-llm_compose() {
-  (cd "$LLM_DIR" && VLLM_IMAGE=$VLLM_IMAGE_TAG docker compose -p qwen38-llm \
-    --env-file profile.env -f compose.yml "$@")
-}
-# Alert Bridge is not part of the LVS profile; Live Insight's manage.sh adds it
-# to the mdx project with these three configs. Same here.
-alert_bridge_compose() {
-  local cfg=$DOCKER_DIR/developer-profiles/dev-profile-alerts/vlm-as-verifier/configs
-  (unset VLM_BASE_URL KAFKA_BOOTSTRAP_SERVERS
-   export VLM_AS_VERIFIER_CONFIG_FILE=$cfg/config.yml
-   export VLM_AS_VERIFIER_CONFIG_FILE_REALTIME=$INSIGHT/config/alert-bridge-realtime.yml
-   export VLM_AS_VERIFIER_ALERT_TYPE_CONFIG_FILE=$cfg/alert_type_config.json
-   vss_compose "$@")
-}
-insight_compose() {
-  docker compose -p vss-live-insight --project-directory "$INSIGHT" \
-    -f "$INSIGHT/compose.yml" --env-file "$INSIGHT/.env" "$@"
-}
-
-# Copy /model of a model image into a volume sub-directory (skip if already filled).
-fill_volume() {
-  local volume=$1 image=$2 subdir=$3 owner=$4
-  if docker run --rm -v "$volume:/dst" alpine:3.23.4 sh -c "[ -n \"\$(ls -A /dst/$subdir 2>/dev/null)\" ]"; then
-    echo "  $volume/$subdir already filled, skipping"; return
-  fi
-  docker run --rm -v "$volume:/dst" "$image" sh -c \
-    "mkdir -p /dst/$subdir && cp -a /model/. /dst/$subdir/ && chown -R $owner /dst/$subdir"
-  echo "  $volume/$subdir <- $image"
-}
-
-step "1/7 checks"
+step "1/6 checks"
 [ "$(uname -m)" = aarch64 ] || die "not an aarch64 Jetson"
-grep -q "R38 (release), REVISION: 4.0" /etc/nv_tegra_release || die "L4T must be R38.4.0 (same as the source host)"
-docker info --format '{{json .Runtimes}}' | grep -q '"nvidia"' || die "NVIDIA container runtime missing"
-# Containers get the Jetson hardware codecs (nvv4l2decoder ...) from the host;
-# without this package RT-VLM cannot decode H.264 and VST cannot transcode.
-dpkg -s nvidia-l4t-gstreamer >/dev/null 2>&1 \
-  || die "host package nvidia-l4t-gstreamer missing: sudo apt-get install nvidia-l4t-gstreamer (then reboot)"
-ip -4 addr show l4tbr0 | grep -q 192.168.55.1 || die "l4tbr0 192.168.55.1 missing (HOST_IP of the bundle)"
-[ "$HOME" = /home/mic-743 ] || die "run as mic-743: bundle paths are /home/mic-743/..."
-missing=$(grep -vE '^\s*(#|$)' "$LIST" | while read -r _ src _; do docker image inspect "$src" >/dev/null 2>&1 || echo "$src"; done)
-docker image inspect "$CONFIG_IMAGE" >/dev/null 2>&1 || missing="$missing $CONFIG_IMAGE"
-[ -z "${missing// /}" ] || die "images missing, run pull.sh first:$(printf '\n  %s' $missing)"
-echo "  ok"
+grep -q "R39 (release), REVISION: 2.1" /etc/nv_tegra_release || die "L4T must be R39.2.1 (same as the source host MIC-741)"
+docker info --format '{{json .Runtimes}}' | grep -q '"nvidia"' || die "NVIDIA container runtime missing: sudo bash scripts/host-prereqs.sh"
+dpkg -s nvidia-l4t-gstreamer >/dev/null 2>&1 || die "nvidia-l4t-gstreamer missing (RT-VLM live streams need it): see README"
+[ -n "$HOST_IP" ] || die "could not detect the host IP; run with HOST_IP=<ip> ./install.sh"
+# model images are checked in step 5 (pulled there if missing, or already in their volume)
+missing=$(entries | while read -r type src _ vol; do
+  [ "$type" = model ] && continue
+  docker image inspect "$src" >/dev/null 2>&1 || echo "$src"; done)
+[ -z "${missing// /}" ] || die "images missing, run pull.sh or load.sh first:$(printf '\n  %s' $missing)"
+echo "  ok (user $USER, HOST_IP $HOST_IP)"
 
-step "2/7 configs from $CONFIG_IMAGE"
+step "2/6 configs from $CONFIG_IMAGE"
 if [ -f "$MARKER" ]; then
   echo "  already restored by an earlier run ($MARKER), skipping"
 else
-  for d in "$VSS" "$HOME/vss-3.2.1" "$INSIGHT" "$HOME/vss-translation-service"; do
+  for d in "$VSS" "$INSIGHT" "$HOME/vss-translation-service" "$HOME/vss-setup" "$HOME/demo-rtsp"; do
     [ -e "$d" ] && die "$d already exists; remove it or install on a clean host"
   done
   cid=$(docker create "$CONFIG_IMAGE")
   docker cp "$cid:/bundle/." "$HOME/"
   docker rm "$cid" >/dev/null
-  echo "$CONFIG_IMAGE restored $(date -Is)" > "$MARKER"
-  echo "  restored VSS repo, vss-3.2.1, Live Insight, translation service"
+  # Host-specific placeholders -> this host. The NGC key stays a placeholder: the models are
+  # in the bundle (tested on MIC-741 with the cable unplugged and the placeholder key).
+  for f in "$B/override.env" "$B/resolved.yml" "$INSIGHT/.env"; do
+    sed -i -e "s#__VSS_HOME__#$HOME#g" -e "s#__HOST_IP__#$HOST_IP#g" "$f"
+  done
+  echo "$CONFIG_IMAGE restored $(date -Is), HOST_IP $HOST_IP" > "$MARKER"
+  echo "  restored VSS repo + lvs-insight-offline build, Live Insight settings, ~/vss-setup scripts"
 fi
+# The scripts come from this checkout (newer than the config image when the repo was updated).
+cp "$DIR"/scripts/*.sh "$HOME/vss-setup/" && chmod +x "$HOME"/vss-setup/*.sh
+echo "  ~/vss-setup scripts updated from $DIR/scripts"
 
-step "3/7 host preparation"
+step "3/6 data directories"
+DATA=$VSS/deploy/docker/data-dir
 for d in data_log/analytics_cache data_log/calibration_toolkit data_log/elastic/data data_log/elastic/logs \
-         data_log/kafka data_log/redis/data data_log/redis/log agent_eval/dataset agent_eval/results; do
-  mkdir -p "$DOCKER_DIR/data-dir/$d"
+         data_log/kafka data_log/redis/data data_log/redis/log data_log/vss_video_analytics_api \
+         data_log/vst/clip_storage data_log/nvstreamer/vst_data agent_eval/dataset agent_eval/results \
+         models videos/dev-profile-lvs; do
+  mkdir -p "$DATA/$d"
 done
-chmod -R 777 "$DOCKER_DIR/data-dir/data_log" "$DOCKER_DIR/data-dir/agent_eval"
-mkdir -p "$INSIGHT/data"
-# Same kernel settings dev-profile.sh applies (IPv6 off, larger TCP buffers).
-sudo bash -c "printf '%s\n' \
-  'net.ipv6.conf.all.disable_ipv6 = 1' 'net.ipv6.conf.default.disable_ipv6 = 1' 'net.ipv6.conf.lo.disable_ipv6 = 1' \
-  'net.core.rmem_max = 5242880' 'net.core.wmem_max = 5242880' \
-  'net.ipv4.tcp_rmem = 4096 87380 16777216' 'net.ipv4.tcp_wmem = 4096 65536 16777216' \
-  > /etc/sysctl.d/99-vss.conf && sysctl -q -p /etc/sysctl.d/99-vss.conf"
-[ "$(cat /proc/sys/net/core/rmem_max)" = 5242880 ] || die "kernel settings from 99-vss.conf did not apply"
-echo "  data-dir created, /etc/sysctl.d/99-vss.conf applied"
+chmod -R a+rwx "$DATA/data_log" "$DATA/agent_eval" "$DATA/models" "$DATA/videos"
+mkdir -p "$INSIGHT/data/videos" "$INSIGHT/data/clips" "$INSIGHT/data/rtsp"
+echo "  ok"
 
-step "4/7 LLM model -> $HF_CACHE"
-mkdir -p "$HF_CACHE"
-if [ -n "$(ls -A "$HF_CACHE" 2>/dev/null)" ]; then
-  echo "  already filled, skipping"
-else
-  docker run --rm -v "$HF_CACHE:/dst" "$MODEL_LLM" sh -c \
-    "cp -a /model/. /dst/ && chown -R $(id -u):$(id -g) /dst"
-  echo "  $HF_CACHE <- $MODEL_LLM"
-fi
+step "4/6 create containers and volumes (not started)"
+docker compose -f "$B/resolved.yml" up --no-start --pull never < /dev/null 2>&1 | grep -vE "Created|Creating" || true
+docker compose --project-directory "$INSIGHT" -f "$INSIGHT/compose.yml" --env-file "$INSIGHT/.env" \
+  up --no-start --no-build --pull never < /dev/null 2>&1 | grep -vE "Created|Creating" || true
 
-step "5/7 create containers and volumes (not started)"
-llm_compose up --no-start --pull never
-vss_compose up --no-start --no-build --pull never
-alert_bridge_compose up --no-start --no-build --pull never --no-deps alert-bridge
-insight_compose up --no-start --no-build --pull never
+step "5/6 models -> volumes (LLM, VLM, translation)"
+entries | while read -r type src dst vol; do
+  [ "$type" = model ] || continue
+  if filled "$vol"; then
+    echo "  $vol already filled, skipping"
+  else
+    if ! docker image inspect "$src" >/dev/null 2>&1; then
+      echo "  pulling $dst"
+      pull_as "$dst" "$src" ||
+        die "$src is not here and could not be pulled from $FROM (pull.sh / load.sh first)"
+    fi
+    t0=$(date +%s)
+    # cp -a keeps file owners (Lightning uid 1000, Cosmos uid 1001); the volume root gets
+    # the owner and mode of /model, which is the source volume's root.
+    # Docker Hub model images store big files as <name>.vsspart.000, .001, ... (small layers
+    # upload faster, build/split-model-layer.py): join them back with the same owner/mode/mtime.
+    size=$(docker run --rm --runtime runc -v "$vol:/dst" "$src" sh -c '
+      cp -a /model/. /dst/ &&
+      find /dst -type f -name "*.vsspart.000" | while read -r p; do
+        f=${p%.vsspart.000}
+        cat "$f".vsspart.* > "$f" && chown "$(stat -c %u:%g "$p")" "$f" && chmod "$(stat -c %a "$p")" "$f" &&
+          touch -r "$p" "$f" && rm -f "$f".vsspart.* || exit 1
+      done &&
+      chown "$(stat -c %u:%g /model)" /dst && chmod "$(stat -c %a /model)" /dst && du -sh /dst | cut -f1' \
+      < /dev/null) || die "copying $src into $vol failed (disk full?)"
+    echo "  $vol <- $src: $size ($(( $(date +%s) - t0 ))s)"
+  fi
+  if [ "${KEEP_MODEL_IMAGES:-0}" != 1 ] && docker image inspect "$src" >/dev/null 2>&1; then
+    docker rmi "$src" < /dev/null >/dev/null && echo "  removed image $src (copied into $vol; KEEP_MODEL_IMAGES=1 keeps it)"
+  fi
+done
 
-step "6/7 models -> volumes, boot service"
-fill_volume mdx_rtvi-ngc-model-cache "$MODEL_RTVI" Qwen3.5-9B 1001:1001
-fill_volume mdx_rtvi-hf-cache "$MODEL_RTVI_HF" . 1001:1001
-fill_volume vss-translation-service_translation-models "$MODEL_TRANSLATION" . 1000:1000
-
-# Docker restarts unless-stopped containers at boot with no ordering. RT-VLM's
-# Kafka producer gives up for good if Kafka is not up yet (NoBrokersAvailable),
-# so RT-VLM is left to vss-offline.service, whose `compose start` waits for Kafka.
-docker update --restart=no vss-rtvi-vlm >/dev/null
-sudo install -m 755 "$DIR/systemd/vss-start.sh" /usr/local/bin/vss-start.sh
-sudo install -m 644 "$DIR/systemd/vss-offline.service" /etc/systemd/system/vss-offline.service
+step "6/6 boot service (starts the stack in order at boot)"
+sed -e "s#__VSS_USER__#$USER#g" -e "s#__VSS_HOME__#$HOME#g" "$DIR/systemd/vss-offline.service" > /tmp/vss-offline.service
+sudo install -m 644 /tmp/vss-offline.service /etc/systemd/system/vss-offline.service
 sudo systemctl daemon-reload
 sudo systemctl enable vss-offline.service >/dev/null 2>&1
-echo "  vss-offline.service enabled (starts LLM -> VSS -> Live Insight at boot)"
+echo "  vss-offline.service enabled"
 
-if ! $START; then
-  echo; echo "Created but not started. Start with:"
-  echo "  docker compose -p qwen38-llm start && docker compose -p mdx start && docker compose -p vss-live-insight start"
-  exit 0
-fi
+cat <<EOF
 
-step "7/7 start: LLM -> VSS -> Live Insight"
-llm_compose up -d --pull never
-echo -n "  waiting for LLM on :11434 "
-for _ in $(seq 1 120); do curl -sf http://127.0.0.1:11434/v1/models >/dev/null && break; echo -n .; sleep 10; done; echo
-vss_compose up -d --no-build --pull never
-alert_bridge_compose up -d --no-build --pull never --no-deps alert-bridge
-insight_compose up -d --no-build --pull never
-
-echo
-docker ps --format '{{.Names}}\t{{.Status}}' | sort
-cat <<'EOF'
-
-Installed. vss-offline.service starts everything at boot. Manual (no network needed):
-  start: sudo systemctl start vss-offline.service   (or /usr/local/bin/vss-start.sh)
-  stop:  docker compose -p vss-live-insight stop; docker compose -p mdx stop; docker compose -p qwen38-llm stop
-Never run dev-profile.sh down / up, manage.sh up / restart / down, or llm-profile.sh up.
+Installed (services + models). Next:
+  ~/vss-setup/vss-ctl.sh start      (first start ~10 min; it also starts at every boot)
+  VSS UI http://$HOST_IP:7777/   Live Insight http://$HOST_IP:8088/
+Status: ~/vss-setup/vss-ctl.sh status    Stop: ~/vss-setup/vss-ctl.sh stop
 EOF
