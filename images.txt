@@ -2,8 +2,8 @@
 # Scope: LVS profile + Alert Bridge + Live Insight + translation (build lvs-insight-offline),
 #        with the models (Lightning NIM cache, Cosmos3 NVFP4, translation): no NGC key needed.
 # Docker Hub: docker.io/ispsae/vss-3.3-offline-bundle:<harbor name with "/" and ":" -> "-">
-# GHCR:       ghcr.io/advantech-edgeai/vss-3.3-offline-bundle:<same tag>   (images with big layers
-#             that Docker Hub would not take; pull.sh / install.sh try Docker Hub first, then GHCR)
+# GHCR:       ghcr.io/advantech-edgeai/vss-3.3-offline-bundle:<same tag>   (all images; Docker Hub lacks the
+#             few with big layers. pull.sh / install.sh try Docker Hub first, then GHCR)
 # Harbor:     172.17.4.45:5000/vss3.3-offline/<harbor name>   (REGISTRY=... for pull.sh / setup.sh)
 # Tag rule: <original version>-offline-261118
 #

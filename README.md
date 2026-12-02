@@ -39,7 +39,7 @@ It is delivered as an **offline bundle** (261118) together with **VSS 3.3 — Je
 | VLM | NVIDIA Cosmos3 Nano Reasoner NVFP4 on RT-VLM, about 6.5 GB |
 | Translation | OPUS-MT English → Chinese / Japanese / Korean (CTranslate2 int8) |
 
-The images are on Docker Hub: [`ispsae/vss-3.3-offline-bundle`](https://hub.docker.com/r/ispsae/vss-3.3-offline-bundle). A few with very large layers (RT-VLM, the LLM NIM, VIOS, Logstash) are on the GitHub Container Registry instead: [`advantech-edgeai/vss-3.3-offline-bundle`](https://github.com/orgs/advantech-EdgeAI/packages/container/package/vss-3.3-offline-bundle), with the same tags. The scripts try Docker Hub first, then GHCR. `images.txt` lists each image and its tag.
+All images are on the GitHub Container Registry: [`advantech-edgeai/vss-3.3-offline-bundle`](https://github.com/orgs/advantech-EdgeAI/packages/container/package/vss-3.3-offline-bundle). Most are also on Docker Hub: [`ispsae/vss-3.3-offline-bundle`](https://hub.docker.com/r/ispsae/vss-3.3-offline-bundle), with the same tags (a few with very large layers, such as RT-VLM and the LLM NIM, are on GHCR only). The scripts try Docker Hub first, then GHCR. `images.txt` lists each image and its tag.
 
 Not included: the VSS search profile and the CV-based alerts of the alerts profile. To run those from the official VSS 3.3 repository instead (needs an NGC API key), see [`github-route/`](github-route/README.md).
 

@@ -21,7 +21,7 @@ INSIGHT=$HOME/vss-live-insight-and-alert
 MARKER=$HOME/.vss-offline-bundle-$VER
 # Default: Docker Hub, one repo, tag = Harbor name with "/" and ":" -> "-".
 # REGISTRY=172.17.4.45:5000/vss3.3-offline: company Harbor, <registry>/<harbor name>.
-# Images Docker Hub could not take (big layers) are on the GHCR mirror with the same tag,
+# GHCR has every image with the same tag (Docker Hub lacks a few with big layers),
 # so each image is tried on Docker Hub first, then on GHCR.
 REPO="${REPO:-docker.io/ispsae/vss-3.3-offline-bundle}"
 MIRROR="${MIRROR:-ghcr.io/advantech-edgeai/vss-3.3-offline-bundle}"

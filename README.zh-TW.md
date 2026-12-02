@@ -12,7 +12,7 @@
 
   在 MIC-741 上拔掉網路線、NGC key 換成假的測試過，LLM 5 分鐘、VLM 3 分鐘就 ready。
 - **不含**：search profile（硬碟空間不夠）、alerts profile 的 CV 偵測警報。
-- **來源**：Docker Hub [`ispsae/vss-3.3-offline-bundle`](https://hub.docker.com/r/ispsae/vss-3.3-offline-bundle)（公開）；layer 太大、傳不上 Docker Hub 的幾個（RT-VLM、NIM、VIOS、logstash）放在 GHCR [`advantech-edgeai/vss-3.3-offline-bundle`](https://github.com/orgs/advantech-EdgeAI/packages/container/package/vss-3.3-offline-bundle)，tag 相同，`pull.sh` / `install.sh` 先找 Docker Hub、找不到再找 GHCR。tag 是 Harbor 名稱的 `/`、`:` 換成 `-`，對照表在 `images.txt`（33 個 image）。公司內部也可以改從 Harbor `172.17.4.45:5000/vss3.3-offline` 拉：所有指令前面加 `REGISTRY=172.17.4.45:5000/vss3.3-offline`。
+- **來源**：Docker Hub [`ispsae/vss-3.3-offline-bundle`](https://hub.docker.com/r/ispsae/vss-3.3-offline-bundle)（公開）和 GHCR [`advantech-edgeai/vss-3.3-offline-bundle`](https://github.com/orgs/advantech-EdgeAI/packages/container/package/vss-3.3-offline-bundle)（公開）。**GHCR 有全部 33 個**；Docker Hub 少了 layer 太大、傳不上去的 6 個（RT-VLM、NIM、VIOS ×3、logstash）。兩邊 tag 相同，`pull.sh` / `install.sh` 先找 Docker Hub、找不到再找 GHCR。tag 是 Harbor 名稱的 `/`、`:` 換成 `-`，對照表在 `images.txt`（33 個 image）。公司內部也可以改從 Harbor `172.17.4.45:5000/vss3.3-offline` 拉：所有指令前面加 `REGISTRY=172.17.4.45:5000/vss3.3-offline`。
 - **Live Insight 和翻譯服務是編譯版**：用 Cython 把 Python 編成 `.so`，image 裡沒有 `.py` 原始碼（`compile/`）。
 - **來源機器**：MIC-741（L4T R39.2.1），2026-11-18～19 製作。
 
